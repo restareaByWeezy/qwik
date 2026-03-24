@@ -10,6 +10,11 @@ test('Experimental Insights page loads', async ({ page }) => {
   await expect(page).toHaveTitle('🧪 Insights | Experimental 📚 Qwik Documentation');
 });
 
+test('Experimental Each page loads', async ({ page }) => {
+  await page.goto('/docs/labs/each/');
+  await expect(page).toHaveTitle('🧪 Each | Experimental 📚 Qwik Documentation');
+});
+
 test('Experimental usePreventNavigate page loads', async ({ page }) => {
   await page.goto('/docs/labs/usePreventNavigate/');
   await expect(page).toHaveTitle('🧪 usePreventNavigate | Experimental 📚 Qwik Documentation');

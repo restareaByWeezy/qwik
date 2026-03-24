@@ -28,7 +28,7 @@ import {
   QWIK_JSX_RUNTIME_ID,
   TRANSFORM_REGEX,
   createQwikPlugin,
-  type ExperimentalFeatures,
+  ExperimentalFeatures,
   type NormalizedQwikPluginOptions,
   type QwikBuildMode,
   type QwikBuildTarget,
@@ -238,6 +238,15 @@ export function qwikVite(qwikViteOpts: QwikVitePluginOptions = {}): any {
       const qInspectorKey = 'globalThis.qInspector';
       const qDev = viteConfig?.define?.[qDevKey] ?? isDevelopment;
       const qInspector = viteConfig?.define?.[qInspectorKey] ?? isDevelopment;
+      const experimentalDefines =
+        opts.target === 'lib'
+          ? {}
+          : Object.fromEntries(
+              Object.values(ExperimentalFeatures).map((feature) => [
+                `__EXPERIMENTAL__.${feature}`,
+                JSON.stringify(!!opts.experimental?.[feature]),
+              ])
+            );
 
       const updatedViteConfig: UserConfig = {
         // Duplicated in configEnvironment to support legacy vite build --ssr compatibility
@@ -305,6 +314,7 @@ export function qwikVite(qwikViteOpts: QwikVitePluginOptions = {}): any {
           [qDevKey]: qDev,
           [qInspectorKey]: qInspector,
           [qTestKey]: JSON.stringify(process.env.NODE_ENV === 'test'),
+          ...experimentalDefines,
         },
       };
 

@@ -238,7 +238,7 @@ export default defineConfig(() => {
       }),
       qwikVite({
         debug: false,
-        experimental: ['insights'],
+        experimental: ['each', 'preventNavigate', 'insights'],
       }),
       partytownVite({
         dest: resolve('dist', '~partytown'),

@@ -240,6 +240,49 @@ test('command: build, mode: production', async () => {
   assert.deepEqual(c.ssr?.noExternal, noExternal);
 });
 
+test('defines experimental feature flags', async () => {
+  const plugin = getPlugin({
+    optimizerOptions: mockOptimizerOptions(),
+    experimental: ['each'],
+  });
+  const c = (await plugin.config.call(
+    configHookPluginContext,
+    {},
+    { command: 'build', mode: 'production' }
+  ))!;
+
+  const eachFlag = '__EXPERIMENTAL__.' + 'each';
+  const insightsFlag = '__EXPERIMENTAL__.' + 'insights';
+  const defineKeys = Object.getOwnPropertyNames(c.define ?? {});
+  assert.include(defineKeys, eachFlag);
+  assert.include(defineKeys, insightsFlag);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(c.define ?? {}, eachFlag)?.value, 'true');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(c.define ?? {}, insightsFlag)?.value, 'false');
+});
+
+test('does not define experimental feature flags for lib builds', async () => {
+  const plugin = getPlugin({
+    optimizerOptions: mockOptimizerOptions(),
+    experimental: ['each'],
+  });
+  const c: any = (await plugin.config.call(
+    configHookPluginContext,
+    {
+      build: {
+        lib: {
+          entry: './src/index.ts',
+          formats: ['es'],
+        },
+      },
+    },
+    { command: 'build', mode: 'lib' }
+  ))!;
+
+  const eachFlag = '__EXPERIMENTAL__.' + 'each';
+  const defineKeys = Object.getOwnPropertyNames(c.define ?? {});
+  assert.notInclude(defineKeys, eachFlag);
+});
+
 test('command: build, --mode production (client)', async () => {
   const initOpts = {
     optimizerOptions: mockOptimizerOptions(),
