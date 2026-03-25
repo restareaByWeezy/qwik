@@ -35,6 +35,8 @@ export const QWIK_ROUTER_CONFIG_ID = '@qwik-router-config';
 const QWIK_ROUTER_ENTRIES_ID = '@qwik-router-entries';
 const QWIK_ROUTER = '@qwik.dev/router';
 const QWIK_ROUTER_SW_REGISTER = '@qwik-router-sw-register';
+const VIRTUAL_SERVER_FNS = 'virtual:qwik-router-server-fns';
+const RESOLVED_VIRTUAL_SERVER_FNS = '\0' + VIRTUAL_SERVER_FNS;
 
 /**
  * @deprecated Use `qwikRouter` instead. Will be removed in V3
@@ -49,7 +51,7 @@ export function qwikRouter(userOpts?: QwikRouterVitePluginOptions): PluginOption
   return [qwikRouterPlugin(userOpts), ...imagePlugin(userOpts)];
 }
 
-function qwikRouterPlugin(userOpts?: QwikRouterVitePluginOptions): any {
+function qwikRouterPlugin(userOpts?: QwikRouterVitePluginOptions) {
   let ctx: RoutingContext | null = null;
   let mdxTransform: MdxTransform | null = null;
   let rootDir: string | null = null;
@@ -61,6 +63,21 @@ function qwikRouterPlugin(userOpts?: QwikRouterVitePluginOptions): any {
   let devSsrServer = userOpts?.devSsrServer;
   const routesDir = userOpts?.routesDir ?? 'src/routes';
   const serverPluginsDir = userOpts?.serverPluginsDir ?? routesDir;
+
+  // Shared state for server$ function module tracking (SSR only).
+  // Reset in buildStart since the same plugin instance is reused across client/SSR builds.
+  const serverFnModules = new Set<string>();
+  let pendingModules = 0;
+  let resolveServerFns: (() => void) | null = null;
+  let serverFnsReady: Promise<void>;
+  function resetServerFnTracking() {
+    serverFnModules.clear();
+    pendingModules = 0;
+    serverFnsReady = new Promise<void>((r) => {
+      resolveServerFns = r;
+    });
+  }
+  resetServerFnTracking();
 
   const api: QwikRouterPluginApi = {
     getBasePathname: () => ctx?.opts.basePathname ?? '/',
@@ -236,6 +253,7 @@ function qwikRouterPlugin(userOpts?: QwikRouterVitePluginOptions): any {
 
     buildStart() {
       resetBuildContext(ctx);
+      resetServerFnTracking();
     },
 
     resolveId(id) {
@@ -251,44 +269,95 @@ function qwikRouterPlugin(userOpts?: QwikRouterVitePluginOptions): any {
       if (id === QWIK_ROUTER_SW_REGISTER) {
         return id;
       }
+      if (id === VIRTUAL_SERVER_FNS) {
+        return { id: RESOLVED_VIRTUAL_SERVER_FNS, moduleSideEffects: 'no-treeshake' };
+      }
       return null;
     },
 
-    async load(id, opts) {
-      if (ctx) {
-        if (id.endsWith(QWIK_ROUTER_ENTRIES_ID)) {
-          // @qwik-router-entries
-          return generateQwikRouterEntries(ctx);
-        }
-        const isRouterConfig = id.endsWith(QWIK_ROUTER_CONFIG_ID);
-        const isSwRegister = id.endsWith(QWIK_ROUTER_SW_REGISTER);
-        if (isRouterConfig || isSwRegister) {
-          if (ctx.isDirty) {
-            await parseRoutesDir(ctx);
+    load: {
+      order: 'pre',
+      async handler(id) {
+        if (ctx) {
+          if (id === RESOLVED_VIRTUAL_SERVER_FNS) {
+            // Deferred: wait until all other modules are loaded and transformed
+            const shouldExist =
+              this.environment.config.consumer === 'server' && this.environment.mode === 'build';
+            if (shouldExist) {
+              await serverFnsReady;
+            }
+            if (!shouldExist || serverFnModules.size === 0) {
+              return '// No server$ functions';
+            }
+            return [...serverFnModules].map((mod) => `import ${JSON.stringify(mod)};`).join('\n');
+          }
 
-            ctx.isDirty = false;
-            ctx.diagnostics.forEach((d) => {
-              this.warn(d.message);
+          if (id.endsWith(QWIK_ROUTER_ENTRIES_ID)) {
+            // @qwik-router-entries
+            return generateQwikRouterEntries(ctx);
+          }
+          const isRouterConfig = id.endsWith(QWIK_ROUTER_CONFIG_ID);
+          const isSwRegister = id.endsWith(QWIK_ROUTER_SW_REGISTER);
+          if (isRouterConfig || isSwRegister) {
+            if (ctx.isDirty) {
+              await parseRoutesDir(ctx);
+
+              ctx.isDirty = false;
+              ctx.diagnostics.forEach((d) => {
+                this.warn(d.message);
+              });
+            }
+
+            if (isRouterConfig) {
+              // @qwik-router-config
+              return generateQwikRouterConfig(
+                ctx,
+                qwikPlugin!,
+                this.environment.config.consumer === 'server'
+              );
+            }
+
+            if (isSwRegister) {
+              // @qwik-router-sw-register
+              return generateServiceWorkerRegister(ctx, swRegister);
+            }
+          }
+        }
+
+        // Count non-virtual module loads for SSR server$ tracking
+        if (
+          this.environment.config.consumer === 'server' &&
+          this.environment.mode === 'build' &&
+          id !== RESOLVED_VIRTUAL_SERVER_FNS
+        ) {
+          pendingModules++;
+
+          this.load({ id })
+            .then((result) => {
+              if (typeof result.code === 'string') {
+                if (result.code.includes('serverQrl(')) {
+                  serverFnModules.add(id);
+                }
+              }
+            })
+            .finally(() => {
+              // Decrement pending count and check if all modules are done
+              pendingModules--;
+              if (pendingModules <= 0 && resolveServerFns) {
+                // Use setTimeout to give Rollup time to queue new loads from discovered imports.
+                // Rollup processes modules in batches, so the count may briefly hit 0 between batches.
+                setTimeout(() => {
+                  if (pendingModules <= 0 && resolveServerFns) {
+                    resolveServerFns();
+                    resolveServerFns = null;
+                  }
+                }, 50);
+              }
             });
-          }
-
-          if (isRouterConfig) {
-            // @qwik-router-config
-            return generateQwikRouterConfig(
-              ctx,
-              qwikPlugin!,
-              this.environment.config.consumer === 'server'
-            );
-          }
-
-          if (isSwRegister) {
-            // @qwik-router-sw-register
-            return generateServiceWorkerRegister(ctx, swRegister);
-          }
         }
-      }
 
-      return null;
+        return null;
+      },
     },
 
     async transform(code, id) {
