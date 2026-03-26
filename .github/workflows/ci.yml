@@ -588,6 +588,51 @@ jobs:
           key: ${{ needs.changes.outputs.hash-docs }}
           path: docs-build-completed.txt
 
+  ############ DOCS E2E TEST ############
+  test-e2e-docs:
+    timeout-minutes: 15
+    name: Docs E2E Tests
+    if: always() && needs.build-docs.result == 'success'
+    needs:
+      - changes
+      - build-docs
+      - build-other-packages
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24.x
+          cache: 'pnpm'
+          registry-url: https://registry.npmjs.org/
+
+      - name: Download Build Artifacts
+        uses: actions/download-artifact@v4
+
+      - name: Move Distribution Artifacts
+        run: pnpm ci.restore-artifacts
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright
+        run: npx playwright install chromium --with-deps
+
+      - name: Docs E2E Tests
+        run: pnpm run test.e2e.docs
+
+      - name: Upload Playwright Trace
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: docs-playwright-report
+          path: e2e/docs-e2e/test-results/
+          retention-days: 30
+
   ############ UNIT TEST ############
   test-unit:
     name: Unit Tests
@@ -962,6 +1007,7 @@ jobs:
     needs:
       - test-unit
       - test-e2e
+      - test-e2e-docs
       - test-cli-e2e
       - lint-package
       - build-docs
@@ -973,6 +1019,7 @@ jobs:
           !(
             (needs.test-unit.result == 'success' || needs.test-unit.result == 'skipped') &&
             (needs.test-e2e.result == 'success' || needs.test-e2e.result == 'skipped') &&
+            (needs.test-e2e-docs.result == 'success' || needs.test-e2e-docs.result == 'skipped') &&
             (needs.test-cli-e2e.result == 'success' || needs.test-cli-e2e.result == 'skipped') &&
             (needs.lint-package.result == 'success' || needs.lint-package.result == 'skipped') &&
             (needs.build-docs.result == 'success' || needs.build-docs.result == 'skipped') &&
